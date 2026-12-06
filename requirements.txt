@@ -1,0 +1,4 @@
+psycopg[binary]>=3.2
+typer>=0.12
+python-dotenv>=1.0
+pytest>=8.0
