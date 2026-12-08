@@ -103,9 +103,13 @@ def _telegram_request(token: str, method: str, params: dict | None = None) -> di
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=15) as resp:
             return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:  # текст ошибки без URL: в нём токен
+    except urllib.error.HTTPError as e:  # в описании ошибки токена нет
+        try:
+            description = json.loads(e.read().decode("utf-8")).get("description", "")
+        except (ValueError, OSError):
+            description = ""
         raise DbAdminError(
-            f"Telegram вернул ошибку HTTP {e.code} (проверьте токен и chat id)"
+            f"Telegram вернул ошибку HTTP {e.code}: {description or 'без описания'}"
         ) from None
     except (urllib.error.URLError, OSError, ValueError):
         raise DbAdminError(
