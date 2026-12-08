@@ -16,6 +16,7 @@ from .backup import (
 )
 from .config import ROOT, get_settings
 from .db import DbAdminError, connect
+from .alerts import discover_chat_ids, run_checks, send_alert
 from .monitor import (
     DEFAULT_SLOW_SECONDS,
     clean_query,
@@ -47,13 +48,14 @@ scheduler_app = typer.Typer(help="Задачи по расписанию")
 user_app = typer.Typer(help="Пользователи и права")
 session_app = typer.Typer(help="Сессии, долгие запросы и блокировки")
 db_app = typer.Typer(help="Размеры баз и свободное место")
+alert_app = typer.Typer(help="Оповещения")
 app.add_typer(audit_app, name="audit")
 app.add_typer(backup_app, name="backup")
 app.add_typer(scheduler_app, name="scheduler")
 app.add_typer(user_app, name="user")
 app.add_typer(session_app, name="session")
 app.add_typer(db_app, name="db")
-
+app.add_typer(alert_app, name="alert")
 
 @app.callback()
 def main() -> None:
@@ -88,6 +90,10 @@ def session_group() -> None:
 @db_app.callback()
 def db_group() -> None:
     """Размеры баз и свободное место."""
+    
+@alert_app.callback()
+def alert_group() -> None:
+    """Оповещения."""
 
 
 # ---------- Общая сводка (3.7) ----------
@@ -453,3 +459,38 @@ def db_disk() -> None:
     typer.echo(f"Всего:      {human_size(total)}")
     typer.echo(f"Занято:     {human_size(used)} ({percent:.0f}%)")
     typer.echo(f"Свободно:   {human_size(free)}")
+
+    #  Оповещения (М4)
+@alert_app.command("check")
+@audited("alert check", log=False)
+def alert_check() -> None:
+    """Выполнить проверки один раз и разослать оповещения."""
+    problems, sent = run_checks()
+    if not problems:
+        typer.secho("Проблем не найдено", fg=typer.colors.GREEN)
+        return
+    for text in problems.values():
+        typer.secho(f"Проблема: {text}", fg=typer.colors.YELLOW)
+    typer.echo(
+        f"Отправлено оповещений: {len(sent)}, "
+        f"пропущено (антиспам или сбой отправки): {len(problems) - len(sent)}"
+    )
+
+@alert_app.command("test")
+@audited("alert test", log=False)
+def alert_test() -> None:
+    """Отправить тестовое сообщение в настроенный канал."""
+    settings = get_settings()
+    send_alert(settings, "тестовое сообщение, канал оповещений работает")
+    typer.secho(f"Готово (канал: {settings.alert_channel})", fg=typer.colors.GREEN)
+
+@alert_app.command("chat-id")
+@audited("alert chat-id", log=False)
+def alert_chat_id() -> None:
+    """Найти ID чата с ботом (сначала напишите боту любое сообщение)."""
+    chats = discover_chat_ids(get_settings().telegram_token)
+    if not chats:
+        typer.echo("Чатов не найдено. Откройте бота в Telegram, нажмите Start и повторите.")
+        return
+    for chat_id, title in chats.items():
+        typer.echo(f"{chat_id}  {title}")
