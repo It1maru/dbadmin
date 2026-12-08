@@ -15,12 +15,15 @@ from .backup import (
 )
 from .config import get_settings
 from .db import DbAdminError, connect
+from .scheduler import build_scheduler
 
 app = typer.Typer(help="dbadmin — утилита администратора БД technosklad")
 audit_app = typer.Typer(help="Журнал действий администраторов")
 backup_app = typer.Typer(help="Резервное копирование и восстановление")
+scheduler_app = typer.Typer(help="Задачи по расписанию")
 app.add_typer(audit_app, name="audit")
 app.add_typer(backup_app, name="backup")
+app.add_typer(scheduler_app, name="scheduler")
 
 
 @app.callback()
@@ -36,6 +39,11 @@ def audit_group() -> None:
 @backup_app.callback()
 def backup_group() -> None:
     """Резервное копирование и восстановление."""
+
+
+@scheduler_app.callback()
+def scheduler_group() -> None:
+    """Задачи по расписанию."""
 
 
 @app.command()
@@ -76,7 +84,7 @@ def audit_show(
         typer.echo("Записей нет.")
         return
     for ts, admin_name, cmd, result, params, error_text in rows:
-        line = f"{ts:%Y-%m-%d %H:%M:%S}  {admin_name:<12} {cmd:<14} {result:<8}"
+        line = f"{ts:%Y-%m-%d %H:%M:%S}  {admin_name:<12} {cmd:<16} {result:<8}"
         if params:
             line += f" {params}"
         if error_text:
@@ -177,3 +185,18 @@ def backup_verify(
             "Копия не прошла проверку, расхождения в таблицах: " + ", ".join(bad)
         )
     typer.secho("Копия корректна: число строк совпадает", fg=typer.colors.GREEN)
+
+
+@scheduler_app.command("start")
+@audited("scheduler start", log=False)
+def scheduler_start() -> None:
+    """Запустить планировщик (остановка: Ctrl+C)."""
+    scheduler = build_scheduler()
+    typer.echo(
+        f"Планировщик запущен. Копия по расписанию: {get_settings().backup_cron}. "
+        "Остановка: Ctrl+C"
+    )
+    try:
+        scheduler.start()
+    except (KeyboardInterrupt, SystemExit):
+        typer.echo("Планировщик остановлен.")
