@@ -1,9 +1,0 @@
-2026-12-06 13:08:07,271 INFO command=status admin=axiva result=success params={} error=None
-2026-12-06 13:08:44,805 INFO command=status admin=axiva result=error params={} error=Не удалось подключиться к БД: connection timeout expired
-Multiple connection attempts failed. All failures were:
-- host: 'localhost', port: 5432, hostaddr: '::1': connection timeout expired
-- host: 'localhost', port: 5432, hostaddr: '127.0.0.1': connection timeout expired
-2026-12-06 13:08:54,825 ERROR Не удалось записать в admin_audit_log: Не удалось подключиться к БД: connection timeout expired
-Multiple connection attempts failed. All failures were:
-- host: 'localhost', port: 5432, hostaddr: '::1': connection timeout expired
-- host: 'localhost', port: 5432, hostaddr: '127.0.0.1': connection timeout expired
