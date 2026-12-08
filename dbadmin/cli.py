@@ -16,6 +16,20 @@ from .backup import (
 )
 from .config import ROOT, get_settings
 from .db import DbAdminError, connect
+from .monitor import (
+    DEFAULT_SLOW_SECONDS,
+    clean_query,
+    database_sizes,
+    disk_usage,
+    fetch_locks,
+    fetch_sessions,
+    find_session,
+    human_duration,
+    last_backup_info,
+    session_counts,
+    terminate_session,
+    top_tables,
+)
 from .scheduler import build_scheduler
 from .users import (
     change_password,
@@ -31,10 +45,14 @@ audit_app = typer.Typer(help="Журнал действий администра
 backup_app = typer.Typer(help="Резервное копирование и восстановление")
 scheduler_app = typer.Typer(help="Задачи по расписанию")
 user_app = typer.Typer(help="Пользователи и права")
+session_app = typer.Typer(help="Сессии, долгие запросы и блокировки")
+db_app = typer.Typer(help="Размеры баз и свободное место")
 app.add_typer(audit_app, name="audit")
 app.add_typer(backup_app, name="backup")
 app.add_typer(scheduler_app, name="scheduler")
 app.add_typer(user_app, name="user")
+app.add_typer(session_app, name="session")
+app.add_typer(db_app, name="db")
 
 
 @app.callback()
@@ -62,23 +80,52 @@ def user_group() -> None:
     """Пользователи и права."""
 
 
+@session_app.callback()
+def session_group() -> None:
+    """Сессии, долгие запросы и блокировки."""
+
+
+@db_app.callback()
+def db_group() -> None:
+    """Размеры баз и свободное место."""
+
+
+# ---------- Общая сводка (3.7) ----------
+
 @app.command()
-@audited("status")
+@audited("status", log=False)
 def status() -> None:
-    """Проверить подключение к БД и показать краткую информацию."""
+    """Сводка состояния: подключение, размер, сессии, диск, последняя копия."""
     with connect() as conn:
         version = conn.execute("SELECT version()").fetchone()[0]
-        size = conn.execute(
-            "SELECT pg_size_pretty(pg_database_size(current_database()))"
-        ).fetchone()[0]
+        dbname, size = conn.execute(
+            "SELECT current_database(), pg_size_pretty(pg_database_size(current_database()))"
+        ).fetchone()
         tables = conn.execute(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
         ).fetchone()[0]
+        total, active, blocked, slow = session_counts(conn, DEFAULT_SLOW_SECONDS)
+
+    try:
+        _, _, free, percent = disk_usage()
+        disk_text = f"свободно {human_size(free)}, занято {percent:.0f}%"
+    except DbAdminError as e:
+        disk_text = f"недоступно ({e})"
+
+    info = last_backup_info()
+    backup_text = "копий нет" if info is None else f"{info[0]}, {human_duration(info[1])} назад"
 
     typer.secho("OK: подключение работает", fg=typer.colors.GREEN)
-    typer.echo(f"Версия:  {version}")
-    typer.echo(f"Размер:  {size}")
-    typer.echo(f"Таблиц:  {tables}")
+    typer.echo(f"Версия:   {version}")
+    typer.echo(f"База:      {dbname}, размер {size}, таблиц {tables}")
+    sessions_text = (
+        f"всего {total}, активных {active}, "
+        f"заблокированных {blocked}, дольше {DEFAULT_SLOW_SECONDS} с: {slow}"
+    )
+    color = typer.colors.YELLOW if (blocked or slow) else None
+    typer.echo("Сессии:   " + typer.style(sessions_text, fg=color))
+    typer.echo(f"Диск:     {disk_text}")
+    typer.echo(f"Копия:    {backup_text}")
 
 
 # ---------- Журнал ----------
@@ -301,3 +348,108 @@ def user_export(
     """Выгрузить реестр доступов в CSV."""
     count = export_registry(output)
     typer.secho(f"Реестр доступов выгружен ({count} польз.): {output}", fg=typer.colors.GREEN)
+
+
+# ---------- Сессии и блокировки (М3) ----------
+
+def _print_sessions(rows: list[tuple]) -> None:
+    if not rows:
+        typer.echo("Сессий нет.")
+        return
+    typer.echo(f"{'PID':<7}{'USER':<14}{'IP':<16}{'STATE':<22}{'ДЛИТ.':>11}  ЗАПРОС")
+    for pid, user, ip, state, secs, query in rows:
+        typer.echo(
+            f"{pid:<7}{(user or '-'):<14}{ip:<16}{(state or '-'):<22}"
+            f"{human_duration(secs):>11}  {clean_query(query)}"
+        )
+
+
+@session_app.command("list")
+@audited("session list", log=False)
+def session_list(
+    active_only: bool = typer.Option(False, "--active-only", help="Скрыть сессии в состоянии idle"),
+) -> None:
+    """Список сессий текущей БД."""
+    with connect() as conn:
+        rows = fetch_sessions(conn, active_only=active_only)
+    _print_sessions(rows)
+
+
+@session_app.command("slow")
+@audited("session slow", log=False)
+def session_slow(
+    threshold: int = typer.Option(
+        DEFAULT_SLOW_SECONDS, "--threshold", "-t", help="Порог в секундах"
+    ),
+) -> None:
+    """Запросы и транзакции, которые длятся дольше порога."""
+    with connect() as conn:
+        rows = fetch_sessions(conn, min_seconds=threshold)
+    if not rows:
+        typer.echo(f"Запросов дольше {threshold} с нет.")
+        return
+    _print_sessions(rows)
+
+
+@session_app.command("locks")
+@audited("session locks", log=False)
+def session_locks() -> None:
+    """Кто кого блокирует."""
+    with connect() as conn:
+        rows = fetch_locks(conn)
+    if not rows:
+        typer.echo("Блокировок нет.")
+        return
+    for pid, user, table, query, b_pid, b_user, b_state, b_query in rows:
+        typer.echo(f"PID {pid} ({user}) ждёт таблицу {table}: {clean_query(query, 50)}")
+        typer.echo(
+            f"   блокирует PID {b_pid} ({b_user}, {b_state}): {clean_query(b_query, 50)}"
+        )
+
+
+@session_app.command("kill")
+@audited("session kill")
+def session_kill(
+    pid: int = typer.Argument(..., help="PID сессии (смотрите в session list)"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Не спрашивать подтверждение"),
+) -> None:
+    """Принудительно завершить сессию."""
+    _, user, state, query = find_session(pid)
+    if not yes:
+        typer.echo(
+            f"Сессия {pid}: пользователь {user or '-'}, состояние {state or '-'}, "
+            f"запрос: {clean_query(query)}"
+        )
+        typer.confirm("Завершить эту сессию?", abort=True)
+    terminate_session(pid)
+    typer.secho(f"Сессия {pid} завершена", fg=typer.colors.GREEN)
+
+
+# ---------- Размеры и диск (М3) ----------
+
+@db_app.command("size")
+@audited("db size", log=False)
+def db_size() -> None:
+    """Размеры баз данных и 10 самых больших таблиц."""
+    with connect() as conn:
+        databases = database_sizes(conn)
+        tables = top_tables(conn, 10)
+
+    typer.echo("Базы данных:")
+    for name, size in databases:
+        typer.echo(f"  {name:<24} {human_size(size):>10}")
+    typer.echo("Самые большие таблицы (с индексами):")
+    if not tables:
+        typer.echo("  таблиц нет")
+    for name, size, rows in tables:
+        typer.echo(f"  {name:<24} {human_size(size):>10}  ~{rows} строк")
+
+
+@db_app.command("disk")
+@audited("db disk", log=False)
+def db_disk() -> None:
+    """Свободное место на диске сервера БД."""
+    total, used, free, percent = disk_usage()
+    typer.echo(f"Всего:      {human_size(total)}")
+    typer.echo(f"Занято:     {human_size(used)} ({percent:.0f}%)")
+    typer.echo(f"Свободно:   {human_size(free)}")
