@@ -98,6 +98,10 @@ def audited(command_name: str, log: bool = True):
                 ok = e.exit_code == 0
                 record("success" if ok else "error", None if ok else f"exit code {e.exit_code}")
                 raise
+            except typer.Abort:
+                record("error", "Отменено пользователем")
+                typer.echo("Отменено.")
+                raise typer.Exit(code=1)
             except Exception as e:
                 logger.exception("Необработанная ошибка в команде %s", command_name)
                 record("error", f"{type(e).__name__}: {e}")
