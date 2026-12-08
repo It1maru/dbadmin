@@ -21,7 +21,7 @@ class Settings:
     backup_dir: Path
     backup_keep: int
     pg_container: str = ""
-
+    backup_cron: str = "0 2 * * *"
 
 def _required(name: str) -> str:
     value = os.getenv(name)
@@ -40,4 +40,5 @@ def get_settings() -> Settings:
         backup_dir=ROOT / os.getenv("BACKUP_DIR", "backups"),
         backup_keep=int(os.getenv("BACKUP_KEEP", "7")),
         pg_container=os.getenv("PG_CONTAINER", ""),
+        backup_cron=os.getenv("BACKUP_CRON", "0 2 * * *"),
     )
