@@ -1,32 +1,179 @@
+from datetime import datetime
+from typing import Optional
+
 import typer
 
-from .config import ConfigError
+from .audit import audited, fetch_log
+from .backup import (
+    create_backup,
+    database_exists,
+    human_size,
+    list_backups,
+    resolve_backup,
+    restore_backup,
+    verify_backup,
+)
+from .config import get_settings
 from .db import DbAdminError, connect
 
 app = typer.Typer(help="dbadmin — утилита администратора БД technosklad")
+audit_app = typer.Typer(help="Журнал действий администраторов")
+backup_app = typer.Typer(help="Резервное копирование и восстановление")
+app.add_typer(audit_app, name="audit")
+app.add_typer(backup_app, name="backup")
+
 
 @app.callback()
 def main() -> None:
-    """Admin tool"""
+    """Утилита администратора БД."""
+
+
+@audit_app.callback()
+def audit_group() -> None:
+    """Журнал действий администраторов."""
+
+
+@backup_app.callback()
+def backup_group() -> None:
+    """Резервное копирование и восстановление."""
+
 
 @app.command()
+@audited("status")
 def status() -> None:
     """Проверить подключение к БД и показать краткую информацию."""
-    try:
-        with connect() as conn:
-            version = conn.execute("SELECT version()").fetchone()[0]
-            size = conn.execute(
-                "SELECT pg_size_pretty(pg_database_size(current_database()))"
-            ).fetchone()[0]
-            tables = conn.execute(
-                "SELECT count(*) FROM information_schema.tables "
-                "WHERE table_schema = 'public'"
-            ).fetchone()[0]
-    except (DbAdminError, ConfigError) as e:
-        typer.secho(f"Ошибка: {e}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=1)
+    with connect() as conn:
+        version = conn.execute("SELECT version()").fetchone()[0]
+        size = conn.execute(
+            "SELECT pg_size_pretty(pg_database_size(current_database()))"
+        ).fetchone()[0]
+        tables = conn.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
+        ).fetchone()[0]
 
     typer.secho("OK: подключение работает", fg=typer.colors.GREEN)
     typer.echo(f"Версия:  {version}")
     typer.echo(f"Размер:  {size}")
     typer.echo(f"Таблиц:  {tables}")
+
+
+@audit_app.command("show")
+@audited("audit show", log=False)
+def audit_show(
+    admin: Optional[str] = typer.Option(None, "--admin", help="Фильтр по администратору"),
+    command: Optional[str] = typer.Option(None, "--command", help="Фильтр по команде"),
+    since: Optional[datetime] = typer.Option(
+        None, "--since", formats=["%Y-%m-%d"], help="С даты (ГГГГ-ММ-ДД)"
+    ),
+    until: Optional[datetime] = typer.Option(
+        None, "--until", formats=["%Y-%m-%d"], help="По дату включительно (ГГГГ-ММ-ДД)"
+    ),
+    limit: int = typer.Option(20, "--limit", "-n", help="Сколько записей показать"),
+) -> None:
+    """Показать записи журнала с фильтрами."""
+    rows = fetch_log(admin, command, since, until, limit)
+    if not rows:
+        typer.echo("Записей нет.")
+        return
+    for ts, admin_name, cmd, result, params, error_text in rows:
+        line = f"{ts:%Y-%m-%d %H:%M:%S}  {admin_name:<12} {cmd:<14} {result:<8}"
+        if params:
+            line += f" {params}"
+        if error_text:
+            line += f"  ошибка: {error_text}"
+        typer.echo(line)
+
+
+@backup_app.command("create")
+@audited("backup create")
+def backup_create(
+    db: Optional[str] = typer.Option(None, "--db", help="Имя БД (по умолчанию из .env)"),
+) -> None:
+    """Создать сжатую резервную копию базы."""
+    path, removed = create_backup(db)
+    typer.secho(
+        f"Копия создана: {path.name} ({human_size(path.stat().st_size)})",
+        fg=typer.colors.GREEN,
+    )
+    if removed:
+        typer.echo(f"Удалено старых копий (ротация): {len(removed)}")
+
+
+@backup_app.command("list")
+@audited("backup list", log=False)
+def backup_list(
+    db: Optional[str] = typer.Option(None, "--db", help="Только копии этой БД"),
+) -> None:
+    """Показать список копий с размером и датой."""
+    items = list_backups(db)
+    if not items:
+        typer.echo("Копий нет.")
+        return
+    for p in items:
+        st = p.stat()
+        typer.echo(
+            f"{p.name:<45} {human_size(st.st_size):>10}  "
+            f"{datetime.fromtimestamp(st.st_mtime):%Y-%m-%d %H:%M:%S}"
+        )
+
+
+@backup_app.command("restore")
+@audited("backup restore")
+def backup_restore(
+    file: Optional[str] = typer.Argument(
+        None, help="Имя или путь файла копии; без него берётся последняя"
+    ),
+    target: Optional[str] = typer.Option(
+        None, "--target", help="В какую БД восстановить (по умолчанию из .env)"
+    ),
+    db: Optional[str] = typer.Option(
+        None, "--db", help="Чью последнюю копию брать, если файл не указан"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Не спрашивать подтверждение"),
+) -> None:
+    """Восстановить базу из копии."""
+    path = resolve_backup(file, db)
+    target_db = target or get_settings().dbname
+    if database_exists(target_db) and not yes:
+        typer.confirm(
+            f"База «{target_db}» уже существует, её данные будут перезаписаны "
+            f"из {path.name}. Продолжить?",
+            abort=True,
+        )
+    seconds = restore_backup(path, target_db)
+    typer.secho(
+        f"Готово: {path.name} -> {target_db} за {seconds:.1f} с", fg=typer.colors.GREEN
+    )
+
+
+@backup_app.command("verify")
+@audited("backup verify")
+def backup_verify(
+    file: Optional[str] = typer.Argument(
+        None, help="Имя или путь файла копии; без него берётся последняя"
+    ),
+    db: Optional[str] = typer.Option(
+        None, "--db", help="С какой базой сравнивать (по умолчанию из .env)"
+    ),
+) -> None:
+    """Проверить копию: восстановить во временную БД и сравнить число строк."""
+    source = db or get_settings().dbname
+    path = resolve_backup(file, source)
+    typer.echo(f"Проверяем {path.name} ...")
+
+    rows = verify_backup(path, source)
+    bad = []
+    typer.echo(f"{'таблица':<16}{'в базе':>10}{'в копии':>10}")
+    for table, in_db, in_copy in rows:
+        copy_text = "нет" if in_copy is None else str(in_copy)
+        ok = in_db == in_copy
+        verdict = "OK" if ok else "РАСХОЖДЕНИЕ"
+        typer.echo(f"{table:<16}{in_db:>10}{copy_text:>10}  {verdict}")
+        if not ok:
+            bad.append(table)
+
+    if bad:
+        raise DbAdminError(
+            "Копия не прошла проверку, расхождения в таблицах: " + ", ".join(bad)
+        )
+    typer.secho("Копия корректна: число строк совпадает", fg=typer.colors.GREEN)

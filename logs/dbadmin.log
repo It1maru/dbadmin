@@ -1,0 +1,12 @@
+2026-12-06 16:52:57,456 INFO command=backup create admin=axiva result=success params={"db": null} error=None
+2026-12-06 16:52:57,553 ERROR Не удалось записать в admin_audit_log: Не удалось подключиться к БД: connection failed: connection to server at "127.0.0.1", port 5432 failed: FATAL:  password authentication failed for user "dbadmin"
+Multiple connection attempts failed. All failures were:
+- host: 'localhost', port: 5432, hostaddr: '::1': connection failed: connection to server at "::1", port 5432 failed: FATAL:  password authentication failed for user "dbadmin"
+- host: 'localhost', port: 5432, hostaddr: '127.0.0.1': connection failed: connection to server at "127.0.0.1", port 5432 failed: FATAL:  password authentication failed for user "dbadmin"
+2026-12-06 16:56:49,878 INFO command=status admin=axiva result=success params={} error=None
+2026-12-06 16:56:59,841 INFO command=backup create admin=axiva result=success params={"db": null} error=None
+2026-12-06 16:59:51,186 INFO command=backup verify admin=axiva result=error params={"file": null, "db": null} error=Копия не прошла проверку, расхождения в таблицах: admin_audit_log
+2026-12-06 17:01:42,559 INFO command=backup verify admin=axiva result=success params={"file": null, "db": null} error=None
+2026-12-06 17:04:34,218 INFO command=backup create admin=axiva result=success params={"db": null} error=None
+2026-12-06 17:04:35,747 INFO command=backup verify admin=axiva result=success params={"file": null, "db": null} error=None
+2026-12-08 13:10:16,148 INFO command=backup verify admin=axiva result=success params={"file": null, "db": null} error=None

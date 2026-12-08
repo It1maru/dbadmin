@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
+
 class ConfigError(Exception):
     """error"""
 
@@ -19,12 +20,15 @@ class Settings:
     password: str
     backup_dir: Path
     backup_keep: int
+    pg_container: str = ""
+
 
 def _required(name: str) -> str:
     value = os.getenv(name)
     if not value:
         raise ConfigError(f"В файле .env не задана переменная {name}")
     return value
+
 
 def get_settings() -> Settings:
     return Settings(
@@ -33,6 +37,7 @@ def get_settings() -> Settings:
         dbname=_required("DB_NAME"),
         user=_required("DB_ADMIN_USER"),
         password=_required("DB_ADMIN_PASSWORD"),
-        backup_dir=Path(os.getenv("BACKUP_DIR", "./backups")),
+        backup_dir=ROOT / os.getenv("BACKUP_DIR", "backups"),
         backup_keep=int(os.getenv("BACKUP_KEEP", "7")),
+        pg_container=os.getenv("PG_CONTAINER", ""),
     )
