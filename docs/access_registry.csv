@@ -1,0 +1,4 @@
+﻿user,login,superuser,roles,privileges,last_change
+app_user,LOGIN,нет,tpl_app,clients:SELECT+INSERT+UPDATE+DELETE; order_items:SELECT+INSERT+UPDATE+DELETE; orders:SELECT+INSERT+UPDATE+DELETE; products:SELECT+INSERT+UPDATE+DELETE,2026-12-08 12:10:30
+dbadmin,LOGIN,да,-,ALL (суперпользователь),
+ivanov,LOGIN,нет,tpl_analyst,clients:SELECT; order_items:SELECT; orders:SELECT; products:SELECT,2026-12-08 12:57:52

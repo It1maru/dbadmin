@@ -1,4 +1,5 @@
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 import typer
@@ -13,17 +14,27 @@ from .backup import (
     restore_backup,
     verify_backup,
 )
-from .config import get_settings
+from .config import ROOT, get_settings
 from .db import DbAdminError, connect
 from .scheduler import build_scheduler
+from .users import (
+    change_password,
+    create_user,
+    drop_user,
+    export_registry,
+    list_users,
+    set_login,
+)
 
 app = typer.Typer(help="dbadmin — утилита администратора БД technosklad")
 audit_app = typer.Typer(help="Журнал действий администраторов")
 backup_app = typer.Typer(help="Резервное копирование и восстановление")
 scheduler_app = typer.Typer(help="Задачи по расписанию")
+user_app = typer.Typer(help="Пользователи и права")
 app.add_typer(audit_app, name="audit")
 app.add_typer(backup_app, name="backup")
 app.add_typer(scheduler_app, name="scheduler")
+app.add_typer(user_app, name="user")
 
 
 @app.callback()
@@ -46,6 +57,11 @@ def scheduler_group() -> None:
     """Задачи по расписанию."""
 
 
+@user_app.callback()
+def user_group() -> None:
+    """Пользователи и права."""
+
+
 @app.command()
 @audited("status")
 def status() -> None:
@@ -64,6 +80,8 @@ def status() -> None:
     typer.echo(f"Размер:  {size}")
     typer.echo(f"Таблиц:  {tables}")
 
+
+# ---------- Журнал ----------
 
 @audit_app.command("show")
 @audited("audit show", log=False)
@@ -91,6 +109,8 @@ def audit_show(
             line += f"  ошибка: {error_text}"
         typer.echo(line)
 
+
+# ---------- Резервные копии ----------
 
 @backup_app.command("create")
 @audited("backup create")
@@ -187,6 +207,8 @@ def backup_verify(
     typer.secho("Копия корректна: число строк совпадает", fg=typer.colors.GREEN)
 
 
+# ---------- Планировщик ----------
+
 @scheduler_app.command("start")
 @audited("scheduler start", log=False)
 def scheduler_start() -> None:
@@ -200,3 +222,82 @@ def scheduler_start() -> None:
         scheduler.start()
     except (KeyboardInterrupt, SystemExit):
         typer.echo("Планировщик остановлен.")
+
+
+# ---------- Пользователи и права ----------
+
+@user_app.command("create")
+@audited("user create")
+def user_create(
+    name: str = typer.Argument(..., help="Имя пользователя"),
+    role: str = typer.Option(..., "--role", help="Шаблон роли: app, analyst или dba"),
+) -> None:
+    """Создать пользователя с ролью из шаблона."""
+    path = create_user(name, role)
+    typer.secho(f"Пользователь «{name}» создан с ролью {role}", fg=typer.colors.GREEN)
+    typer.echo(f"Пароль сохранён в файл: {path}")
+    typer.echo("В консоль пароль не выводится. Передайте его пользователю и удалите файл.")
+
+
+@user_app.command("block")
+@audited("user block")
+def user_block(name: str = typer.Argument(..., help="Имя пользователя")) -> None:
+    """Заблокировать пользователя (NOLOGIN)."""
+    set_login(name, enabled=False)
+    typer.secho(f"Пользователь «{name}» заблокирован", fg=typer.colors.GREEN)
+
+
+@user_app.command("unblock")
+@audited("user unblock")
+def user_unblock(name: str = typer.Argument(..., help="Имя пользователя")) -> None:
+    """Разблокировать пользователя (LOGIN)."""
+    set_login(name, enabled=True)
+    typer.secho(f"Пользователь «{name}» разблокирован", fg=typer.colors.GREEN)
+
+
+@user_app.command("password")
+@audited("user password")
+def user_password(name: str = typer.Argument(..., help="Имя пользователя")) -> None:
+    """Сменить пароль на сгенерированный."""
+    path = change_password(name)
+    typer.secho(f"Пароль пользователя «{name}» изменён", fg=typer.colors.GREEN)
+    typer.echo(f"Новый пароль сохранён в файл: {path}")
+
+
+@user_app.command("drop")
+@audited("user drop")
+def user_drop(
+    name: str = typer.Argument(..., help="Имя пользователя"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Не спрашивать подтверждение"),
+) -> None:
+    """Удалить пользователя."""
+    if not yes:
+        typer.confirm(f"Удалить пользователя «{name}»?", abort=True)
+    drop_user(name)
+    typer.secho(f"Пользователь «{name}» удалён", fg=typer.colors.GREEN)
+
+
+@user_app.command("list")
+@audited("user list", log=False)
+def user_list() -> None:
+    """Показать пользователей, статус входа и роли."""
+    rows = list_users()
+    if not rows:
+        typer.echo("Пользователей нет.")
+        return
+    for name, can_login, is_super, roles in rows:
+        status_text = "LOGIN" if can_login else "NOLOGIN"
+        extra = "суперпользователь" if is_super else roles
+        typer.echo(f"{name:<16} {status_text:<8} {extra}")
+
+
+@user_app.command("export")
+@audited("user export", log=False)
+def user_export(
+    output: Path = typer.Option(
+        ROOT / "docs" / "access_registry.csv", "--output", "-o", help="Куда сохранить CSV"
+    ),
+) -> None:
+    """Выгрузить реестр доступов в CSV."""
+    count = export_registry(output)
+    typer.secho(f"Реестр доступов выгружен ({count} польз.): {output}", fg=typer.colors.GREEN)

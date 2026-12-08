@@ -5,9 +5,7 @@ __pycache__/
 backups/
 .pytest_cache/
 .ruff_cache/
-<<<<<<< HEAD
-.coverage
-logs/
-=======
+.coverage/
+logs
 .coveragelogs/
->>>>>>> origin/main
+credentials/
