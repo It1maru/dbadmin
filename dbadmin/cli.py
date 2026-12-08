@@ -16,6 +16,7 @@ from .backup import (
 )
 from .config import ROOT, get_settings
 from .db import DbAdminError, connect
+from .migrations import migrate_up, migration_status, new_migration, plan_down, run_down
 from .alerts import discover_chat_ids, run_checks, send_alert
 from .monitor import (
     DEFAULT_SLOW_SECONDS,
@@ -48,6 +49,7 @@ scheduler_app = typer.Typer(help="Задачи по расписанию")
 user_app = typer.Typer(help="Пользователи и права")
 session_app = typer.Typer(help="Сессии, долгие запросы и блокировки")
 db_app = typer.Typer(help="Размеры баз и свободное место")
+migrate_app = typer.Typer(help="Миграции схемы")
 alert_app = typer.Typer(help="Оповещения")
 app.add_typer(audit_app, name="audit")
 app.add_typer(backup_app, name="backup")
@@ -55,6 +57,7 @@ app.add_typer(scheduler_app, name="scheduler")
 app.add_typer(user_app, name="user")
 app.add_typer(session_app, name="session")
 app.add_typer(db_app, name="db")
+app.add_typer(migrate_app, name="migrate")
 app.add_typer(alert_app, name="alert")
 
 @app.callback()
@@ -90,6 +93,10 @@ def session_group() -> None:
 @db_app.callback()
 def db_group() -> None:
     """Размеры баз и свободное место."""
+
+@migrate_app.callback()
+def migrate_group() -> None:
+    """Миграции схемы."""
     
 @alert_app.callback()
 def alert_group() -> None:
@@ -494,3 +501,54 @@ def alert_chat_id() -> None:
         return
     for chat_id, title in chats.items():
         typer.echo(f"{chat_id}  {title}")
+
+# Миграции (М5)
+
+@migrate_app.command("up")
+@audited("migrate up")
+def migrate_up_command() -> None:
+    """Применить все ожидающие миграции."""
+    applied = migrate_up(
+        report=lambda m: typer.secho(f"Применена: {m.label}", fg=typer.colors.GREEN)
+    )
+    if not applied:
+        typer.echo("Нечего применять: схема актуальна")
+
+@migrate_app.command("down")
+@audited("migrate down")
+def migrate_down_command(
+    steps: int = typer.Option(1, "--steps", "-n", min=1, help="Сколько последних миграций откатить"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Не спрашивать подтверждение"),
+) -> None:
+    """Откатить последние применённые миграции."""
+    plan = plan_down(steps)
+    if not plan:
+        typer.echo("Нет применённых миграций")
+        return
+    if not yes:
+        names = ", ".join(m.label for m in plan)
+        typer.confirm(
+            f"Будут откачены миграции: {names}. Откат может удалить данные. Продолжить?",
+            abort=True,
+        )
+    run_down(plan, report=lambda m: typer.secho(f"Откачена: {m.label}", fg=typer.colors.GREEN))
+
+@migrate_app.command("status")
+@audited("migrate status", log=False)
+def migrate_status_command() -> None:
+    """Показать, какие миграции применены и какие ожидают."""
+    rows = migration_status()
+    if not rows:
+        typer.echo("Миграций нет (каталог migrations/ пуст).")
+        return
+    typer.echo(f"{'№':<5}{'Название':<26}{'Состояние':<12}{'Применена':<21}Автор")
+    for number, name, state, applied_at, author in rows:
+        typer.echo(f"{number:<5}{name:<26}{state:<12}{applied_at:<21}{author}")
+
+@migrate_app.command("new")
+@audited("migrate new")
+def migrate_new_command(name: str = typer.Argument(..., help="Название, например add_sku")) -> None:
+    """Создать пустой файл миграции со следующим номером."""
+    path = new_migration(name)
+    typer.secho(f"Создан файл: {path.name}", fg=typer.colors.GREEN)
+    typer.echo("Заполните разделы up и down, затем выполните migrate up.")
