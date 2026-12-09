@@ -1,3 +1,23 @@
+x-env: &env
+  DB_HOST: db
+  DB_PORT: "5432"
+  PG_CONTAINER: ""
+  DISK_PATH: /pgdata
+
+x-volumes: &volumes
+  - ./backups:/app/backups
+  - ./logs:/app/logs
+  - ./migrations:/app/migrations
+  - ./docs:/app/docs
+  - ./credentials:/app/credentials
+  - pgdata:/pgdata:ro
+
+x-dbadmin: &dbadmin
+  build: .
+  image: technosklad-dbadmin
+  env_file: .env
+  volumes: *volumes
+
 services:
   db:
     image: postgres:16
@@ -11,6 +31,48 @@ services:
       - "${DB_PORT}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./docker/initdb:/docker-entrypoint-initdb.d:r
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *dbadmin
+    container_name: technosklad_migrate
+    environment:
+      <<: *env
+      USER: migrate
+    command: ["migrate", "up"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  scheduler:
+    <<: *dbadmin
+    container_name: technosklad_scheduler
+    environment:
+      <<: *env
+      USER: scheduler
+    command: ["scheduler", "start"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  dbadmin:
+    <<: *dbadmin
+    profiles: ["tools"]
+    environment:
+      <<: *env
+      USER: admin
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:

@@ -31,6 +31,7 @@ class Settings:
     alert_backup_max_age_hours: int = 24
     alert_slow_query_seconds: int = 300
     alert_cooldown_minutes: int = 30
+    disk_path: str = ""
 
 
 def _required(name: str) -> str:
@@ -67,4 +68,5 @@ def get_settings() -> Settings:
         alert_backup_max_age_hours=_int("ALERT_BACKUP_MAX_AGE_HOURS", 24),
         alert_slow_query_seconds=_int("ALERT_SLOW_QUERY_SECONDS", 300),
         alert_cooldown_minutes=_int("ALERT_COOLDOWN_MINUTES", 30),
+        disk_path=os.getenv("DISK_PATH", ""),
     )
