@@ -13,6 +13,7 @@ from .db import DbAdminError, connect
 ROLE_PREFIX = "tpl_"
 TEMPLATES = ("app", "analyst", "dba")
 AUDIT_TABLE = "admin_audit_log"
+SERVICE_TABLES = {AUDIT_TABLE, "schema_migrations"}
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,29}$")
 PASSWORD_ALPHABET = string.ascii_letters + string.digits + "-_.!#"
 USER_COMMANDS = ("user create", "user block", "user unblock", "user password", "user drop")
@@ -94,12 +95,22 @@ def _check_not_protected(conn, name: str, action: str) -> None:
 
 
 # ---------- Шаблоны ролей ----------
+def ensure_template_roles() -> None:
+    """Шаблоны ролей живут на уровне сервера и в копию одной базы не попадают.
+    Без них pg_restore не сможет выполнить GRANT из копии."""
+    with connect(dbname="postgres") as conn:
+        for tpl in TEMPLATES:
+            role_name = ROLE_PREFIX + tpl
+            if _role_row(conn, role_name) is None:
+                conn.execute(
+                    sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role_name))
+                )
 
 def ensure_templates(conn) -> None:
     """Создаёт шаблоны ролей и выдаёт права. Безопасно вызывать повторно."""
     dbname = conn.info.dbname
     all_tables = _tables(conn)
-    tables = [t for t in all_tables if t != AUDIT_TABLE]  # журнал в шаблоны не входит
+    tables = [t for t in all_tables if t not in SERVICE_TABLES]
     has_audit = AUDIT_TABLE in all_tables
     table_list = sql.SQL(", ").join(sql.Identifier(t) for t in tables)
 

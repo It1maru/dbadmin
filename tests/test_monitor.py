@@ -2,7 +2,9 @@ import pytest
 
 from dbadmin.db import DbAdminError
 from dbadmin.monitor import clean_query, human_duration, parse_df
-
+from pathlib import Path
+from dbadmin import monitor
+from dbadmin.config import Settings
 
 def test_clean_query_masks_passwords_and_shortens():
     query = "CREATE ROLE ivanov LOGIN PASSWORD 'secret123'"
@@ -31,3 +33,13 @@ def test_parse_df():
 def test_parse_df_rejects_garbage():
     with pytest.raises(DbAdminError):
         parse_df("garbage")
+
+def test_disk_usage_uses_disk_path_without_container(tmp_path, monkeypatch):
+    settings = Settings(
+        host="h", port=5432, dbname="d", user="u", password="p",
+        backup_dir=Path("."), backup_keep=7, disk_path=str(tmp_path),
+    )
+    monkeypatch.setattr(monitor, "get_settings", lambda: settings)
+    total, used, free, percent = monitor.disk_usage()
+    assert total > 0
+    assert 0 <= percent <= 100

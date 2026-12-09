@@ -168,7 +168,7 @@ def disk_usage() -> tuple[int, int, int, float]:
             raise DbAdminError(f"df завершился с ошибкой: {proc.stderr.strip()}")
         return parse_df(proc.stdout)
 
-    usage = shutil.disk_usage(ROOT)
+    usage = shutil.disk_usage(s.disk_path or ROOT)
     percent = usage.used / usage.total * 100 if usage.total else 0.0
     return usage.total, usage.used, usage.free, percent
 

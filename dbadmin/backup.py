@@ -9,6 +9,7 @@ from psycopg import sql
 
 from .config import Settings, get_settings
 from .db import DbAdminError, connect
+from .users import ensure_template_roles
 
 NAME_RE = re.compile(r"^(?P<db>.+)_(?P<ts>\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\.dump$")
 
@@ -125,6 +126,9 @@ def restore_backup(path: Path, target: str) -> float:
     """Восстанавливает копию в базу target (создаёт её, если нет). Возвращает секунды."""
     s = get_settings()
     started = time.monotonic()
+    ensure_template_roles()  # роли сервера в копию не входят
+    if not database_exists(target):
+        create_database(target)
     if not database_exists(target):
         create_database(target)
 
