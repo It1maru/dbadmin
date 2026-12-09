@@ -247,7 +247,9 @@ def _object_privileges(conn, name: str) -> str:
     ).fetchall()
     parts = []
     for table, *flags in rows:
-        granted = [p for p, ok in zip(("SELECT", "INSERT", "UPDATE", "DELETE"), flags) if ok]
+        granted = [
+            p for p, ok in zip(("SELECT", "INSERT", "UPDATE", "DELETE"), flags, strict=True) if ok
+        ]
         if granted:
             parts.append(f"{table}:{'+'.join(granted)}")
     return "; ".join(parts) if parts else "-"

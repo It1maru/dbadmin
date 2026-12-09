@@ -126,9 +126,7 @@ def restore_backup(path: Path, target: str) -> float:
     """Восстанавливает копию в базу target (создаёт её, если нет). Возвращает секунды."""
     s = get_settings()
     started = time.monotonic()
-    ensure_template_roles()  # роли сервера в копию не входят
-    if not database_exists(target):
-        create_database(target)
+    ensure_template_roles()
     if not database_exists(target):
         create_database(target)
 
@@ -137,9 +135,7 @@ def restore_backup(path: Path, target: str) -> float:
     )
     try:
         with open(path, "rb") as f:
-            proc = subprocess.run(
-                cmd, env=env, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-            )
+            proc = subprocess.run(cmd, env=env, stdin=f, capture_output=True)
     except FileNotFoundError as e:
         raise DbAdminError(
             f"Не найдена программа {cmd[0]}. Проверьте PG_CONTAINER в .env и что Docker запущен"
@@ -183,4 +179,4 @@ def verify_backup(path: Path, source_db: str) -> list[tuple[str, int, int | None
                 result.append((table, in_db, in_copy))
         return result
     finally:
-        drop_database(temp) 
+        drop_database(temp)

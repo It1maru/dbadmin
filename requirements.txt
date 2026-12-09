@@ -4,3 +4,5 @@ python-dotenv>=1.0
 pytest>=8.0
 apscheduler>=3.11,<4
 tzdata
+pytest-cov>=5.0
+ruff>=0.6

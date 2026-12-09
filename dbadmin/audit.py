@@ -93,7 +93,7 @@ def audited(command_name: str, log: bool = True):
             except (DbAdminError, ConfigError) as e:
                 record("error", str(e))
                 typer.secho(f"Ошибка: {e}", fg=typer.colors.RED, err=True)
-                raise typer.Exit(code=1)
+                raise typer.Exit(code=1) from e
             except typer.Exit as e:
                 ok = e.exit_code == 0
                 record("success" if ok else "error", None if ok else f"exit code {e.exit_code}")
@@ -101,12 +101,12 @@ def audited(command_name: str, log: bool = True):
             except typer.Abort:
                 record("error", "Отменено пользователем")
                 typer.echo("Отменено.")
-                raise typer.Exit(code=1)
+                raise typer.Exit(code=1) from None
             except Exception as e:
                 logger.exception("Необработанная ошибка в команде %s", command_name)
                 record("error", f"{type(e).__name__}: {e}")
                 typer.secho(f"Внутренняя ошибка: {e}", fg=typer.colors.RED, err=True)
-                raise typer.Exit(code=2)
+                raise typer.Exit(code=2) from e
             record("success")
             return value
 
