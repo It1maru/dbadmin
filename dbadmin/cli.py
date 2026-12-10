@@ -161,7 +161,7 @@ def audit_show(
         typer.echo("Записей нет.")
         return
     for ts, admin_name, cmd, result, params, error_text in rows:
-        line = f"{ts:%Y-%m-%d %H:%M:%S}  {admin_name:<12} {cmd:<16} {result:<8}"
+        line = f"{ts.astimezone():%Y-%m-%d %H:%M:%S}  {admin_name:<12} {cmd:<16} {result:<8}"
         if params:
             line += f" {params}"
         if error_text:
