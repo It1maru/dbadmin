@@ -1,9 +1,9 @@
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import typer
 
+from .alerts import discover_chat_ids, run_checks, send_alert
 from .audit import audited, fetch_log
 from .backup import (
     create_backup,
@@ -17,7 +17,6 @@ from .backup import (
 from .config import ROOT, get_settings
 from .db import DbAdminError, connect
 from .migrations import migrate_up, migration_status, new_migration, plan_down, run_down
-from .alerts import discover_chat_ids, run_checks, send_alert
 from .monitor import (
     DEFAULT_SLOW_SECONDS,
     clean_query,
@@ -97,7 +96,7 @@ def db_group() -> None:
 @migrate_app.callback()
 def migrate_group() -> None:
     """Миграции схемы."""
-    
+
 @alert_app.callback()
 def alert_group() -> None:
     """Оповещения."""
@@ -146,12 +145,12 @@ def status() -> None:
 @audit_app.command("show")
 @audited("audit show", log=False)
 def audit_show(
-    admin: Optional[str] = typer.Option(None, "--admin", help="Фильтр по администратору"),
-    command: Optional[str] = typer.Option(None, "--command", help="Фильтр по команде"),
-    since: Optional[datetime] = typer.Option(
+    admin: str | None = typer.Option(None, "--admin", help="Фильтр по администратору"),
+    command: str | None = typer.Option(None, "--command", help="Фильтр по команде"),
+    since: datetime | None = typer.Option(
         None, "--since", formats=["%Y-%m-%d"], help="С даты (ГГГГ-ММ-ДД)"
     ),
-    until: Optional[datetime] = typer.Option(
+    until: datetime | None = typer.Option(
         None, "--until", formats=["%Y-%m-%d"], help="По дату включительно (ГГГГ-ММ-ДД)"
     ),
     limit: int = typer.Option(20, "--limit", "-n", help="Сколько записей показать"),
@@ -162,7 +161,7 @@ def audit_show(
         typer.echo("Записей нет.")
         return
     for ts, admin_name, cmd, result, params, error_text in rows:
-        line = f"{ts:%Y-%m-%d %H:%M:%S}  {admin_name:<12} {cmd:<16} {result:<8}"
+        line = f"{ts.astimezone():%Y-%m-%d %H:%M:%S}  {admin_name:<12} {cmd:<16} {result:<8}"
         if params:
             line += f" {params}"
         if error_text:
@@ -175,7 +174,7 @@ def audit_show(
 @backup_app.command("create")
 @audited("backup create")
 def backup_create(
-    db: Optional[str] = typer.Option(None, "--db", help="Имя БД (по умолчанию из .env)"),
+    db: str | None = typer.Option(None, "--db", help="Имя БД (по умолчанию из .env)"),
 ) -> None:
     """Создать сжатую резервную копию базы."""
     path, removed = create_backup(db)
@@ -190,7 +189,7 @@ def backup_create(
 @backup_app.command("list")
 @audited("backup list", log=False)
 def backup_list(
-    db: Optional[str] = typer.Option(None, "--db", help="Только копии этой БД"),
+    db: str | None = typer.Option(None, "--db", help="Только копии этой БД"),
 ) -> None:
     """Показать список копий с размером и датой."""
     items = list_backups(db)
@@ -208,13 +207,13 @@ def backup_list(
 @backup_app.command("restore")
 @audited("backup restore")
 def backup_restore(
-    file: Optional[str] = typer.Argument(
+    file: str | None = typer.Argument(
         None, help="Имя или путь файла копии; без него берётся последняя"
     ),
-    target: Optional[str] = typer.Option(
+    target: str | None = typer.Option(
         None, "--target", help="В какую БД восстановить (по умолчанию из .env)"
     ),
-    db: Optional[str] = typer.Option(
+    db: str | None = typer.Option(
         None, "--db", help="Чью последнюю копию брать, если файл не указан"
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Не спрашивать подтверждение"),
@@ -237,10 +236,10 @@ def backup_restore(
 @backup_app.command("verify")
 @audited("backup verify")
 def backup_verify(
-    file: Optional[str] = typer.Argument(
+    file: str | None = typer.Argument(
         None, help="Имя или путь файла копии; без него берётся последняя"
     ),
-    db: Optional[str] = typer.Option(
+    db: str | None = typer.Option(
         None, "--db", help="С какой базой сравнивать (по умолчанию из .env)"
     ),
 ) -> None:

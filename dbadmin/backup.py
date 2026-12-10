@@ -7,11 +7,16 @@ from pathlib import Path
 
 from psycopg import sql
 
+from .audit import DDL as AUDIT_DDL
 from .config import Settings, get_settings
 from .db import DbAdminError, connect
 from .users import ensure_template_roles
 
+# Имя файла: <база>_<ГГГГ-ММ-ДД>_<ЧЧ-ММ-СС>.dump
 NAME_RE = re.compile(r"^(?P<db>.+)_(?P<ts>\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\.dump$")
+
+# Служебные таблицы, которые меняются при каждой команде, при проверке пропускаем
+VERIFY_SKIP = {"admin_audit_log"}
 
 
 def human_size(n: float) -> str:
@@ -34,23 +39,31 @@ def _pg_command(s: Settings, tool: str, *args: str) -> tuple[list[str], dict]:
     return cmd, env
 
 
-def list_backups(dbname: str | None = None) -> list[Path]:
-    """Копии от новых к старым (опционально только для одной БД)."""
+def list_backups(dbname: str | None = None, include_empty: bool = False) -> list[Path]:
+    """Копии от новых к старым (опционально только для одной БД).
+
+    Пустые файлы (обломки прерванных копий) копиями не считаются."""
     s = get_settings()
     if not s.backup_dir.exists():
         return []
     found = []
     for p in s.backup_dir.iterdir():
         m = NAME_RE.match(p.name)
-        if m and (dbname is None or m["db"] == dbname):
-            found.append((m["ts"], p))
+        if not m or (dbname is not None and m["db"] != dbname):
+            continue
+        if not include_empty and p.stat().st_size == 0:
+            continue
+        found.append((m["ts"], p))
     found.sort(key=lambda item: item[0], reverse=True)
     return [p for _, p in found]
 
 
 def rotate(dbname: str) -> list[Path]:
-    """Оставляет N последних копий базы, остальные удаляет."""
+    """Удаляет обломки пустых копий и оставляет N последних копий базы."""
     keep = max(1, get_settings().backup_keep)
+    for p in list_backups(dbname, include_empty=True):
+        if p.stat().st_size == 0:
+            p.unlink()
     removed = []
     for p in list_backups(dbname)[keep:]:
         p.unlink()
@@ -66,21 +79,28 @@ def create_backup(dbname: str | None = None) -> tuple[Path, list[Path]]:
 
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     path = s.backup_dir / f"{dbname}_{stamp}.dump"
-    cmd, env = _pg_command(s, "pg_dump", "-Fc", dbname)
+    # --lock-wait-timeout
+    cmd, env = _pg_command(s, "pg_dump", "-Fc", "--lock-wait-timeout=60s", dbname)
 
     try:
         with open(path, "wb") as f:
-            proc = subprocess.run(cmd, env=env, stdout=f, stderr=subprocess.PIPE)
+            proc = subprocess.run(cmd, env=env, stdout=f, stderr=subprocess.PIPE, check=False)
     except FileNotFoundError as e:
         path.unlink(missing_ok=True)
         raise DbAdminError(
             f"Не найдена программа {cmd[0]}. Проверьте PG_CONTAINER в .env и что Docker запущен"
         ) from e
+    except KeyboardInterrupt:
+        path.unlink(missing_ok=True)  # оборванную копию не оставляем
+        raise
 
     if proc.returncode != 0:
         path.unlink(missing_ok=True)
         details = proc.stderr.decode(errors="replace").strip()
         raise DbAdminError(f"pg_dump завершился с ошибкой: {details}")
+    if path.stat().st_size == 0:
+        path.unlink(missing_ok=True)
+        raise DbAdminError("pg_dump создал пустой файл")
 
     return path, rotate(dbname)
 
@@ -122,32 +142,66 @@ def drop_database(name: str) -> None:
         )
 
 
+def _stash_audit(dbname: str) -> bool:
+    """Откладывает живой журнал действий в соседнюю таблицу.
+
+    pg_restore --clean трогает только объекты из копии, поэтому запасная таблица переживёт
+    восстановление. Возвращает True, если журнал был и его нужно вернуть после."""
+    with connect(dbname=dbname) as conn:
+        exists = conn.execute("SELECT to_regclass('public.admin_audit_log') IS NOT NULL").fetchone()[0]
+        if not exists:
+            return False
+        conn.execute("DROP TABLE IF EXISTS admin_audit_log_keep")
+        conn.execute("CREATE TABLE admin_audit_log_keep AS SELECT * FROM admin_audit_log")
+    return True
+
+
+def _return_audit(dbname: str) -> None:
+    """Возвращает живой журнал на место: восстановление не должно стирать записи о действиях."""
+    with connect(dbname=dbname) as conn:
+        conn.execute(AUDIT_DDL)  # на случай, если в старой копии журнала не было
+        conn.execute("TRUNCATE admin_audit_log")
+        conn.execute(
+            "INSERT INTO admin_audit_log (id, ts, admin_name, command, params, result, error_text) "
+            "SELECT id, ts, admin_name, command, params, result, error_text "
+            "FROM admin_audit_log_keep ORDER BY id"
+        )
+        conn.execute(
+            "SELECT setval(pg_get_serial_sequence('admin_audit_log', 'id'), "
+            "coalesce((SELECT max(id) FROM admin_audit_log), 1))"
+        )
+        conn.execute("DROP TABLE admin_audit_log_keep")
+
+
 def restore_backup(path: Path, target: str) -> float:
     """Восстанавливает копию в базу target (создаёт её, если нет). Возвращает секунды."""
     s = get_settings()
     started = time.monotonic()
     ensure_template_roles()  # роли сервера в копию не входят
-    if not database_exists(target):
+
+    existed = database_exists(target)
+    if not existed:
         create_database(target)
-    if not database_exists(target):
-        create_database(target)
+    keep_audit = existed and _stash_audit(target)
 
     cmd, env = _pg_command(
         s, "pg_restore", "--clean", "--if-exists", "--no-owner", "-d", target
     )
     try:
-        with open(path, "rb") as f:
-            proc = subprocess.run(
-                cmd, env=env, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-            )
-    except FileNotFoundError as e:
-        raise DbAdminError(
-            f"Не найдена программа {cmd[0]}. Проверьте PG_CONTAINER в .env и что Docker запущен"
-        ) from e
+        try:
+            with open(path, "rb") as f:
+                proc = subprocess.run(cmd, env=env, stdin=f, capture_output=True, check=False)
+        except FileNotFoundError as e:
+            raise DbAdminError(
+                f"Не найдена программа {cmd[0]}. Проверьте PG_CONTAINER в .env и что Docker запущен"
+            ) from e
 
-    if proc.returncode != 0:
-        details = proc.stderr.decode(errors="replace").strip()
-        raise DbAdminError(f"pg_restore завершился с ошибкой: {details}")
+        if proc.returncode != 0:
+            details = proc.stderr.decode(errors="replace").strip()
+            raise DbAdminError(f"pg_restore завершился с ошибкой: {details}")
+    finally:
+        if keep_audit:
+            _return_audit(target)
     return time.monotonic() - started
 
 
@@ -163,7 +217,6 @@ def count_rows(conn, table: str) -> int:
     query = sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
     return conn.execute(query).fetchone()[0]
 
-VERIFY_SKIP = {"admin_audit_log"}
 
 def verify_backup(path: Path, source_db: str) -> list[tuple[str, int, int | None]]:
     """Восстанавливает копию во временную БД и сравнивает число строк с исходной.
@@ -183,4 +236,4 @@ def verify_backup(path: Path, source_db: str) -> list[tuple[str, int, int | None
                 result.append((table, in_db, in_copy))
         return result
     finally:
-        drop_database(temp) 
+        drop_database(temp)  # временная база удаляется всегда

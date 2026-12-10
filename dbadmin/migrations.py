@@ -186,7 +186,7 @@ def migration_status(directory: Path | None = None) -> list[tuple[str, str, str,
         if version in applied:
             _, name, applied_at, author = applied[version]
             state = "применена" if version in files else "нет файла"
-            rows.append((f"{version:03d}", name, state, f"{applied_at:%Y-%m-%d %H:%M:%S}", author))
+            rows.append((f"{version:03d}", name, state, f"{applied_at.astimezone():%Y-%m-%d %H:%M:%S}", author))
         else:
             rows.append((f"{version:03d}", files[version].name, "ожидает", "-", "-"))
     return rows

@@ -13,7 +13,7 @@ STATE_FILE = ROOT / "logs" / "alert_state.json"
 BACKUP_COMMANDS = ["backup create", "backup scheduled"]
 
 
-# Антиспам 
+# Антиспам
 
 def load_state() -> dict[str, str]:
     try:

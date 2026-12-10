@@ -1,10 +1,12 @@
+from pathlib import Path
+
 import pytest
 
-from dbadmin.db import DbAdminError
-from dbadmin.monitor import clean_query, human_duration, parse_df
-from pathlib import Path
 from dbadmin import monitor
 from dbadmin.config import Settings
+from dbadmin.db import DbAdminError
+from dbadmin.monitor import clean_query, human_duration, parse_df
+
 
 def test_clean_query_masks_passwords_and_shortens():
     query = "CREATE ROLE ivanov LOGIN PASSWORD 'secret123'"
